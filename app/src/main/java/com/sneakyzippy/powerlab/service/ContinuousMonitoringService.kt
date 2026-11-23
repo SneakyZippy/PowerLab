@@ -144,6 +144,10 @@ class ContinuousMonitoringService : Service() {
             addAction(Intent.ACTION_POWER_DISCONNECTED)
         }
         registerReceiver(stateReceiver, filter)
+
+        // Keep 1 Hz charging telemetry alive in the background while physically plugged in
+        val benchmarkManager = ChargingBenchmarkManager.getInstance(this)
+        if (benchmarkManager.isPhysicallyPlugged()) benchmarkManager.startPolling()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

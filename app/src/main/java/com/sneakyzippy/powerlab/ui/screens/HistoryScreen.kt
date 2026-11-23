@@ -62,7 +62,7 @@ fun HistoryScreen(
 ) {
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
-    val dateFormat = remember { SimpleDateFormat("MMM dd, yyyy • HH:mm", Locale.getDefault()) }
+    val dateFormat = remember { SimpleDateFormat("MMM dd, yyyy", Locale.getDefault()) }
 
     Column(
         modifier = Modifier

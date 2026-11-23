@@ -671,7 +671,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopChargingPolling() {
-        if (!chargingBenchmarkManager.liveTelemetry.value.isCharging) {
+        if (!chargingBenchmarkManager.isPhysicallyPlugged()) {
             chargingBenchmarkManager.stopPolling()
         }
     }

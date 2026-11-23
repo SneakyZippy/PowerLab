@@ -67,6 +67,13 @@ private data class ElapsedPoint(
     val sample: ChargeTelemetrySample
 )
 
+private fun toElapsedPoints(samples: List<ChargeTelemetrySample>, session: ChargeTestSession): List<ElapsedPoint> {
+    val sorted = samples.sortedBy { it.timestampMs }
+    val origin = ChargeCurveDataHelper.originFor(session, sorted.firstOrNull()?.timestampMs ?: 0L)
+    return ChargeCurveDataHelper.downsample(sorted, maxPoints = 100)
+        .map { ElapsedPoint(it.timestampMs - origin, it) }
+}
+
 @Composable
 fun CompareChargeCurveChart(
     sessionA: ChargeTestSession,
@@ -78,19 +85,9 @@ fun CompareChargeCurveChart(
     var selectedMetric by remember { mutableStateOf(CompareChartMetric.POWER) }
     var scrubElapsedMs by remember { mutableStateOf<Long?>(null) }
 
-    val pointsA = remember(samplesA, sessionA) {
-        val reconciled = ChargeCurveDataHelper.reconcileSamples(samplesA, sessionA)
-        val downsampled = ChargeCurveDataHelper.downsample(reconciled, maxPoints = 100)
-        val start = downsampled.firstOrNull()?.timestampMs ?: 0L
-        downsampled.map { ElapsedPoint(it.timestampMs - start, it) }
-    }
+    val pointsA = remember(samplesA, sessionA) { toElapsedPoints(samplesA, sessionA) }
 
-    val pointsB = remember(samplesB, sessionB) {
-        val reconciled = ChargeCurveDataHelper.reconcileSamples(samplesB, sessionB)
-        val downsampled = ChargeCurveDataHelper.downsample(reconciled, maxPoints = 100)
-        val start = downsampled.firstOrNull()?.timestampMs ?: 0L
-        downsampled.map { ElapsedPoint(it.timestampMs - start, it) }
-    }
+    val pointsB = remember(samplesB, sessionB) { toElapsedPoints(samplesB, sessionB) }
 
     if (pointsA.isEmpty() && pointsB.isEmpty()) {
         Card(

@@ -60,7 +60,7 @@ fun LeaderboardTab(
     onSelectSession: (ChargeTestSession) -> Unit,
     onDeleteSession: (ChargeTestSession) -> Unit
 ) {
-    val dateFormat = remember { SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()) }
+    val dateFormat = remember { SimpleDateFormat("MMM dd", Locale.getDefault()) }
     var selectedFilter by remember { mutableStateOf<String?>(null) }
 
     val topBrickSession = sessions.maxByOrNull { it.peakWattage }

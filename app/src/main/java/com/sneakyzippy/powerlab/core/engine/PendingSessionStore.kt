@@ -4,7 +4,6 @@ import android.content.SharedPreferences
 import android.util.Log
 import com.sneakyzippy.powerlab.core.model.ChargeTelemetrySample
 import com.sneakyzippy.powerlab.core.model.ChargeTestSession
-import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -17,7 +16,7 @@ class PendingSessionStore(private val prefs: SharedPreferences) {
     fun save(session: ChargeTestSession, samples: List<ChargeTelemetrySample>) {
         val root = JSONObject().apply {
             put("session", serializeSession(session))
-            put("samples", serializeSamples(samples))
+            put("samples", TelemetrySampleJson.serialize(samples))
         }
         prefs.edit().putString(KEY_PENDING_SESSION_JSON, root.toString()).apply()
     }
@@ -27,7 +26,7 @@ class PendingSessionStore(private val prefs: SharedPreferences) {
         return try {
             val root = JSONObject(raw)
             val session = deserializeSession(root.getJSONObject("session"))
-            val samples = deserializeSamples(root.optJSONArray("samples"))
+            val samples = TelemetrySampleJson.deserialize(root.optJSONArray("samples"))
             Pair(session, samples)
         } catch (e: Exception) {
             Log.w(TAG, "Failed to restore pending session, clearing stale state", e)
@@ -81,36 +80,6 @@ class PendingSessionStore(private val prefs: SharedPreferences) {
         isThrottled = obj.optBoolean("isThrottled", false),
         notes = obj.optString("notes", "")
     )
-
-    private fun serializeSamples(samples: List<ChargeTelemetrySample>): JSONArray = JSONArray().apply {
-        samples.forEach { sample ->
-            put(JSONObject().apply {
-                put("sessionId", sample.sessionId)
-                put("timestampMs", sample.timestampMs)
-                put("batteryLevel", sample.batteryLevel)
-                put("voltageMv", sample.voltageMv)
-                put("currentMa", sample.currentMa)
-                put("wattage", sample.wattage.toDouble())
-                put("tempDeciC", sample.tempDeciC)
-            })
-        }
-    }
-
-    private fun deserializeSamples(array: JSONArray?): List<ChargeTelemetrySample> {
-        if (array == null) return emptyList()
-        return List(array.length()) { idx ->
-            val obj = array.getJSONObject(idx)
-            ChargeTelemetrySample(
-                sessionId = obj.getString("sessionId"),
-                timestampMs = obj.getLong("timestampMs"),
-                batteryLevel = obj.getInt("batteryLevel"),
-                voltageMv = obj.getInt("voltageMv"),
-                currentMa = obj.getInt("currentMa"),
-                wattage = obj.getDouble("wattage").toFloat(),
-                tempDeciC = obj.getInt("tempDeciC")
-            )
-        }
-    }
 
     companion object {
         private const val TAG = "PendingSessionStore"

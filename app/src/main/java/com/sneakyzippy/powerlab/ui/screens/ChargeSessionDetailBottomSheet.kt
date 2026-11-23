@@ -51,6 +51,7 @@ import com.sneakyzippy.powerlab.core.model.ChargeTelemetrySample
 import com.sneakyzippy.powerlab.core.model.ChargeTestSession
 import com.sneakyzippy.powerlab.core.model.PowerBrick
 import com.sneakyzippy.powerlab.ui.components.ChargeCurveChart
+import com.sneakyzippy.powerlab.ui.components.ChargeCurveDataHelper
 import com.sneakyzippy.powerlab.ui.components.EditChargeSessionDialog
 import com.sneakyzippy.powerlab.ui.components.SessionConditionChipsRow
 import com.sneakyzippy.powerlab.ui.theme.AccentBlue
@@ -83,8 +84,11 @@ fun ChargeSessionDetailBottomSheet(
     val samples by samplesFlow.collectAsState(initial = emptyList())
     var currentSession by remember(session) { mutableStateOf(session) }
     var showEditDialog by remember { mutableStateOf(false) }
+    val tempSummary = remember(currentSession, samples) {
+        ChargeCurveDataHelper.temperatureSummary(currentSession, samples)
+    }
 
-    val dateFormat = SimpleDateFormat("MMM dd, yyyy • HH:mm", Locale.getDefault())
+    val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.getDefault())
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -289,7 +293,11 @@ fun ChargeSessionDetailBottomSheet(
                     )
                     DetailRow(
                         label = "Battery Temperature",
-                        value = "${String.format(Locale.US, "%.1f°C", currentSession.startTempCelsius)} → ${String.format(Locale.US, "%.1f°C", currentSession.maxTempCelsius)}"
+                        value = "${String.format(Locale.US, "%.1f°C", tempSummary.minC)} – ${String.format(Locale.US, "%.1f°C", tempSummary.maxC)}"
+                    )
+                    DetailRow(
+                        label = "Temp Start → End",
+                        value = "${String.format(Locale.US, "%.1f°C", tempSummary.startC)} → ${tempSummary.endC?.let { String.format(Locale.US, "%.1f°C", it) } ?: "—"}"
                     )
                     DetailRow(
                         label = "Assigned Charger",
