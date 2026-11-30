@@ -72,7 +72,7 @@ class ChargingBenchmarkManager private constructor(private val context: Context)
     var activeBrickName: String = "Unspecified Charger"
     var activeCableName: String = "Unspecified Cable"
 
-    private val samplesList = mutableListOf<ChargeTelemetrySample>()
+    private val sampleBuffer = ChargeSampleBuffer()
     private val activeSampleStore = ActiveSampleStore(File(context.filesDir, "active_charge_samples.json"))
     private var samplesSinceFlush = 0
 
@@ -238,7 +238,7 @@ class ChargingBenchmarkManager private constructor(private val context: Context)
         wattageSum = prefs.getFloat(PREF_KEY_ACTIVE_WATTAGE_SUM, 0f).toDouble()
         sampleCount = prefs.getInt(PREF_KEY_ACTIVE_SAMPLE_COUNT, 0)
         isThrottled = prefs.getBoolean(PREF_KEY_ACTIVE_IS_THROTTLED, false)
-        if (samplesList.isEmpty()) samplesList.addAll(activeSampleStore.restore(activeSessionId))
+        if (sampleBuffer.isEmpty()) sampleBuffer.restore(activeSampleStore.restore(activeSessionId))
         return true
     }
 
@@ -362,7 +362,7 @@ class ChargingBenchmarkManager private constructor(private val context: Context)
             wattageSum = 0.0
             sampleCount = 0
             isThrottled = false
-            samplesList.clear()
+            sampleBuffer.clear()
             _isGracePeriodActive.value = false
             sampleCurrentState()
             return null
@@ -379,14 +379,14 @@ class ChargingBenchmarkManager private constructor(private val context: Context)
         val resolvedEndLevel = when {
             rawEndLevel >= 0 -> rawEndLevel
             bmCapacity >= 0 -> bmCapacity
-            samplesList.isNotEmpty() -> samplesList.last().batteryLevel
+            !sampleBuffer.isEmpty() -> sampleBuffer.lastOrNull()!!.batteryLevel
             startBatteryLevel >= 0 -> startBatteryLevel
             else -> 0
         }
         val resolvedStartLevel = if (startBatteryLevel >= 0) {
             startBatteryLevel
         } else {
-            samplesList.firstOrNull()?.batteryLevel ?: resolvedEndLevel
+            sampleBuffer.firstOrNull()?.batteryLevel ?: resolvedEndLevel
         }
         startBatteryLevel = resolvedStartLevel
 
@@ -409,7 +409,7 @@ class ChargingBenchmarkManager private constructor(private val context: Context)
             wattageSum = wattageSum,
             sampleCount = sampleCount,
             isThrottled = isThrottled,
-            samples = samplesList.toList()
+            samples = sampleBuffer.snapshot()
         )
         pausedSessionData = paused
         _isGracePeriodActive.value = true
@@ -454,7 +454,7 @@ class ChargingBenchmarkManager private constructor(private val context: Context)
         wattageSum = 0.0
         sampleCount = 0
         isThrottled = false
-        samplesList.clear()
+        sampleBuffer.clear()
 
         // Start grace countdown timer: keeps pausedSessionData in case of brief disconnect/reconnect
         gracePeriodTimerJob?.cancel()
@@ -587,9 +587,7 @@ class ChargingBenchmarkManager private constructor(private val context: Context)
         sampleCount += paused.sampleCount
         isThrottled = isThrottled || paused.isThrottled
 
-        val combinedSamples = ChargeSampleDecimator.cap(paused.samples + samplesList)
-        samplesList.clear()
-        samplesList.addAll(combinedSamples)
+        sampleBuffer.mergeWith(paused.samples)
         persistActiveSession()
         flushSamplesAsync()
 
@@ -624,7 +622,7 @@ class ChargingBenchmarkManager private constructor(private val context: Context)
         maxVoltageMv = 0
         maxTempDeciC = 0
         isThrottled = false
-        samplesList.clear()
+        sampleBuffer.clear()
         activeSampleStore.clear()
 
         val batteryStatus = getBatteryIntent()
@@ -651,14 +649,14 @@ class ChargingBenchmarkManager private constructor(private val context: Context)
         val resolvedEndLevel = when {
             rawEndLevel >= 0 -> rawEndLevel
             bmCapacity >= 0 -> bmCapacity
-            samplesList.isNotEmpty() -> samplesList.last().batteryLevel
+            !sampleBuffer.isEmpty() -> sampleBuffer.lastOrNull()!!.batteryLevel
             startBatteryLevel >= 0 -> startBatteryLevel
             else -> 0
         }
         val resolvedStartLevel = if (startBatteryLevel >= 0) {
             startBatteryLevel
         } else {
-            samplesList.firstOrNull()?.batteryLevel ?: resolvedEndLevel
+            sampleBuffer.firstOrNull()?.batteryLevel ?: resolvedEndLevel
         }
         startBatteryLevel = resolvedStartLevel
         val avgWattage = if (sampleCount > 0) (wattageSum / sampleCount).toFloat() else peakWattage
@@ -689,7 +687,7 @@ class ChargingBenchmarkManager private constructor(private val context: Context)
         val autoPrompt = shouldPromptForSession(session)
 
         if (autoPrompt) {
-            val capturedSamples = samplesList.toList()
+            val capturedSamples = sampleBuffer.snapshot()
             _pendingCompletedSession.value = Pair(session, capturedSamples)
             pendingSessionStore.save(session, capturedSamples)
             ChargingNotificationHelper.showSessionFinishedNotification(context, session)
@@ -862,14 +860,7 @@ class ChargingBenchmarkManager private constructor(private val context: Context)
                 }
             }
 
-            // Maintain full telemetry history across the entire session duration
-            if (samplesList.size >= ChargeSampleDecimator.MAX_SAMPLES) {
-                val capped = ChargeSampleDecimator.cap(samplesList)
-                samplesList.clear()
-                samplesList.addAll(capped)
-            }
-
-            samplesList.add(
+            sampleBuffer.add(
                 ChargeTelemetrySample(
                     sessionId = activeSessionId,
                     timestampMs = nowMs,
@@ -881,7 +872,7 @@ class ChargingBenchmarkManager private constructor(private val context: Context)
                 )
             )
             samplesSinceFlush++
-            if (samplesSinceFlush >= SAMPLE_FLUSH_INTERVAL || samplesList.size == 1) flushSamplesAsync()
+            if (samplesSinceFlush >= SAMPLE_FLUSH_INTERVAL || sampleBuffer.size() == 1) flushSamplesAsync()
         } else if (!_isGracePeriodActive.value && pausedSessionData == null) {
             // Truly disconnected from power and not in grace period: reset live metrics
             sessionStartTimeMs = 0L
@@ -927,7 +918,7 @@ class ChargingBenchmarkManager private constructor(private val context: Context)
     fun isPhysicallyPlugged(): Boolean = lastKnownPlugged
 
     private fun flushSamplesAsync() {
-        val snapshot = samplesList.toList()
+        val snapshot = sampleBuffer.snapshot()
         samplesSinceFlush = 0
         scope.launch(Dispatchers.IO) { activeSampleStore.save(snapshot) }
     }

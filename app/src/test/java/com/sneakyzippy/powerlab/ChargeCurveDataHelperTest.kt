@@ -140,4 +140,57 @@ class ChargeCurveDataHelperTest {
         assertNull(summary.endC)
         assertEquals(28.5f, summary.minC, 0.001f)
     }
+
+    @Test
+    fun splitIntoSegments_treatsLegacyDecimatedRampAsContinuous() {
+        val samples = mutableListOf<ChargeTelemetrySample>()
+        var t = 0L
+        // 256s -> 128s -> 64s -> 32s -> 16s -> 8s -> 4s -> 2s -> 1s
+        for (step in listOf(256L, 128L, 64L, 32L, 16L, 8L, 4L, 2L, 1L)) {
+            repeat(5) {
+                samples.add(sample(t, level = 35 + samples.size))
+                t += step
+            }
+        }
+        val model = ChargeCurveDataHelper.buildModel(samples, session(0L, t))
+        assertNotNull(model)
+        assertEquals(1, model!!.segments.size)
+        assertTrue(model.gaps.isEmpty())
+    }
+
+    @Test
+    fun splitIntoSegments_preservesGenuineRecordingBlackoutGap() {
+        val early = (0L..10L).map { sample(it * 8L, level = 30) }
+        val late = (0L..10L).map { sample(480L + it * 8L, level = 70) }
+        val model = ChargeCurveDataHelper.buildModel(early + late, session(0L, 560L))
+        assertNotNull(model)
+        assertEquals(2, model!!.segments.size)
+        assertEquals(1, model.gaps.size)
+        assertEquals(80_000L, model.gaps[0].startMs)
+        assertEquals(480_000L, model.gaps[0].endMs)
+    }
+
+    @Test
+    fun downsample_distributesPointsUniformlyAcrossTimeAndAveragesNoise() {
+        // 10 sparse early points over 0..900s + 500 dense late points over 900..1000s
+        val early = (0 until 10).map { i -> sample(i * 100L, watt = 20f) }
+        val late = (0 until 500).map { i ->
+            sample(900L + (i / 5), watt = if (i % 2 == 0) 10f else 6f)
+        }
+        val input = early + late
+        val out = ChargeCurveDataHelper.downsample(input, maxPoints = 20)
+
+        assertEquals(input.first(), out.first())
+        assertEquals(input.last(), out.last())
+        assertTrue(out.size <= 20)
+
+        // Most points should not be trapped in the last 100s tail
+        val earlyOutCount = out.count { it.timestampMs < 900_000L }
+        assertTrue("Expected early points preserved uniformly, got $earlyOutCount", earlyOutCount >= 8)
+
+        // Late bucket averages alternating 10W and 6W toward ~8W
+        val interiorLate = out.filter { it.timestampMs in 900_001L until input.last().timestampMs }
+        assertTrue(interiorLate.isNotEmpty())
+        assertTrue(interiorLate.all { it.wattage in 7.0f..9.0f })
+    }
 }
